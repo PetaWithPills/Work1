@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Socket.IO Чат с Комнатами и Администрированием</title>
+    <style>
+        body { font-family: Arial, sans-serif; display: flex; height: 100vh; margin: 0; }
+        #login-container { width: 100%; max-width: 400px; padding: 20px; box-shadow: 0 0 10px rgba(0,0,0,0.1); margin: auto; }
+        #chat-container { display: none; flex-grow: 1; border-left: 1px solid #ccc; }
+        #sidebar { width: 250px; padding: 10px; border-right: 1px solid #ccc; display: flex; flex-direction: column; }
+        #chat-area { flex-grow: 1; display: flex; flex-direction: column; }
+        #messages { flex-grow: 1; overflow-y: auto; padding: 10px; list-style: none; margin: 0; }
+        #message-input-area { padding: 10px; border-top: 1px solid #ccc; }
+        #users-list { list-style: none; padding: 0; margin-top: 10px; overflow-y: auto; flex-grow: 1; }
+        .message-item { margin-bottom: 8px; padding: 5px; border-radius: 5px; }
+        .message-item strong { margin-right: 5px; }
+        .notification { color: gray; font-style: italic; text-align: center; border-bottom: 1px dashed #eee; padding-bottom: 5px; }
+        .private { background-color: #fff3cd; border: 1px solid #ffeeba; }
+        .error { color: darkred; font-weight: bold; }
+        .user-admin { color: darkred; font-weight: bold; }
+        .user-list-item { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; }
+        .kick-button { color: red; cursor: pointer; border: 1px solid red; background: none; border-radius: 3px; }
+    </style>
+</head>
+<body>
+    
+    <div id="login-container">
+        <h2>Вход в Чат</h2>
+        <form id="login-form">
+            <input id="username" type="text" placeholder="Ваше Имя" required style="width: 100%; padding: 8px; margin-bottom: 10px;">
+            <input id="roomName" type="text" placeholder="Название Комнаты" required style="width: 100%; padding: 8px; margin-bottom: 10px;">
+            <button type="submit" style="width: 100%; padding: 10px;">Войти/Создать Комнату</button>
+        </form>
+    </div>
+
+    <div id="chat-container">
+        
+        <div id="sidebar">
+            <h3 id="current-room-name">Комната: </h3>
+            <h4>Участники:</h4>
+            <ul id="users-list"></ul>
+        </div>
+
+        <div id="chat-area">
+            
+            <ul id="messages"></ul>
+            
+            <div id="message-input-area">
+                <form id="message-form" style="display: flex; gap: 5px;">
+                    <input id="recipient-name" type="text" placeholder="Получатель (для ЛС, пусто для всех)" style="width: 150px; padding: 8px;">
+                    <input id="message-content" type="text" placeholder="Сообщение..." required style="flex-grow: 1; padding: 8px;">
+                    <button type="submit" style="padding: 8px 15px;">Отправить</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+
+        const loginContainer = document.getElementById('login-container');
+        const chatContainer = document.getElementById('chat-container');
+        const loginForm = document.getElementById('login-form');
+        const messageForm = document.getElementById('message-form');
+        const messagesList = document.getElementById('messages');
+        const usersList = document.getElementById('users-list');
+        const currentRoomNameEl = document.getElementById('current-room-name');
+
+        let myUsername = '';
+        let myIsAdmin = false;
+
+        // --- ВХОД В КОМНАТУ ---
+        loginForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const username = document.getElementById('username').value.trim();
+            const roomName = document.getElementById('roomName').value.trim();
+            
+            if (username && roomName) {
+                myUsername = username;
+                socket.emit('joinRoom', { username, roomName });
+                loginContainer.style.display = 'none';
+                chatContainer.style.display = 'flex';
+                currentRoomNameEl.textContent = `Комната: ${roomName}`;
+            }
+        });
+        
+        // --- ОТПРАВКА СООБЩЕНИЯ ---
+        messageForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const content = document.getElementById('message-content').value.trim();
+            const recipientName = document.getElementById('recipient-name').value.trim();
+
+            if (content) {
+                if (recipientName) {
+                    // Приватное сообщение
+                    socket.emit('privateMessage', { recipientName, content });
+                } else {
+                    // Обычное сообщение
+                    socket.emit('sendMessage', content);
+                }
+                
+                document.getElementById('message-content').value = '';
+            }
+        });
+
+        // --- ОБРАБОТКА СОБЫТИЙ СЕРВЕРА ---
+
+        // 1. Получение обычного/приватного сообщения
+        socket.on('message', (msg) => {
+            const item = document.createElement('li');
+            item.classList.add('message-item');
+            
+            // Если сообщение об ошибке
+            if (msg.isError) {
+                item.innerHTML = `<span class="error">[${msg.time}] ${msg.username}: ${msg.content}</span>`;
+            } 
+            // Если приватное
+            else if (msg.isPrivate) {
+                item.classList.add('private');
+                item.innerHTML = `[${msg.time}] <strong>${msg.username}</strong>: ${msg.content}`;
+            }
+            // Обычное
+            else {
+                item.innerHTML = `[${msg.time}] <strong>${msg.username}</strong>: ${msg.content}`;
+            }
+            
+            messagesList.appendChild(item);
+            messagesList.scrollTop = messagesList.scrollHeight; // Прокрутка вниз
+        });
+
+        // 2. Получение уведомления (join/leave/kick/system)
+        socket.on('notification', (note) => {
+            const item = document.createElement('li');
+            item.classList.add('notification');
+            item.textContent = `[${note.time}] ${note.text}`;
+            messagesList.appendChild(item);
+            messagesList.scrollTop = messagesList.scrollHeight;
+        });
+        
+        // 3. Обновление списка пользователей
+        socket.on('roomUsers', (users) => {
+            usersList.innerHTML = ''; // Очищаем список
+            
+            // Определяем свою роль
+            const me = users.find(u => u.username === myUsername);
+            myIsAdmin = me ? me.isAdmin : false;
+
+            users.forEach(user => {
+                const item = document.createElement('li');
+                item.classList.add('user-list-item');
+                
+                let usernameDisplay = user.username;
+                if (user.isAdmin) {
+                    usernameDisplay = `<span class="user-admin">★ ${user.username}</span> (Админ)`;
+                }
+
+                item.innerHTML = usernameDisplay;
+
+                // Кнопка Kick (только для админа, не для себя)
+                if (myIsAdmin && user.username !== myUsername) {
+                    const kickButton = document.createElement('button');
+                    kickButton.textContent = 'Kick';
+                    kickButton.classList.add('kick-button');
+                    kickButton.onclick = () => {
+                        if (confirm(`Вы уверены, что хотите удалить ${user.username}?`)) {
+                             socket.emit('kickUser', user.username);
+                        }
+                    };
+                    item.appendChild(kickButton);
+                }
+                
+                usersList.appendChild(item);
+            });
+        });
+        
+        // 4. Событие: вас кикнули
+        socket.on('kicked', (message) => {
+            alert(`Внимание: ${message}`);
+            // Перенаправляем на экран логина
+            window.location.reload(); 
+        });
+
+    </script>
+</body>
+</html>
